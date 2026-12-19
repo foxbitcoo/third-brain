@@ -29,7 +29,7 @@ import { buildWorkStructureView, priorityNames, workStateNames } from './work-st
 import { worklineTruthUrl } from './workline-truth.mjs';
 import './styles.css';
 import './overview.css';
-import { overviewMode, overviewLink, reviewCases, workProgress } from './overview.mjs';
+import { highlights, reviewCases, workProgress } from './overview.mjs';
 
 const sectionNames = { overview: '工作概览', qa: '业务问答', sources: '信息源管理', discovery: '主动发现', memory: '项目记忆' };
 const sourceNames = { im: 'IM 消息', document: '文档', transcript: '会议记录', calendar: '会邀', user_fact: '用户补充事实' };
@@ -202,7 +202,7 @@ function App() {
         {load.state === 'loading' ? <LoadingState /> : load.state === 'error' ? <div className="center-state" role="alert"><IconAlertCircle aria-hidden="true" size="extra-large" /><h1>暂时无法读取资料</h1><p>{load.guideError ? '进展摘要与当前资料不匹配，暂时无法展示。请更新资料后重试。' : '本地资料暂时不可用，请更新资料后重试。'}</p><Button icon={<IconRefresh aria-hidden="true" />} onClick={() => setRetry(value => value + 1)}>重新读取</Button></div> : !dataset.cases.length && !['sources','discovery','memory'].includes(page) ? <div className="center-state"><Empty title="还没有可展示的工作" description="请先在信息源管理中完成自己的授权、导入消息并生成工作候选。" /><Button theme="light" icon={<IconRefresh aria-hidden="true" />} onClick={() => setRetry(value => value + 1)}>重新读取</Button><Button onClick={() => navigate('sources')}>配置并导入信息源</Button></div> : <>
           <div className="dataset-note"><span className="note-dot" />{load.mode === 'demo' ? '演示资料 · 非真实业务记录' : '本地私有资料 · 回答待人工核实'}<span className="note-separator">/</span><span>{masked ? '匿名模式 · 姓名与链接已隐藏' : '姓名模式'}</span></div>
           {load.diagnostics?.length > 0 && <Banner className="data-warning" type="warning" closeIcon={null} description="部分资料的引用或时间范围有误，相关结论待核实。" />}
-          {page === 'memory' ? <DiagnosticMemory masked={masked} fullPage /> : page === 'discovery' ? <ProactiveDiscovery masked={masked} /> : page === 'sources' ? <SourceAttention masked={masked} /> : page === 'overview' ? <Overview diagnostics={load.diagnostics} dataset={dataset} search={search} setSearch={setSearch} openCase={openCase} revealed={revealed} readingGuide={load.reading_guide} masked={masked} {...controls} /> : <div className={`qa-page ${page === 'compare' ? 'comparison-page' : ''}`}>
+          {page === 'memory' ? <DiagnosticMemory masked={masked} fullPage /> : page === 'discovery' ? <ProactiveDiscovery masked={masked} /> : page === 'sources' ? <SourceAttention masked={masked} dataset={dataset} showCitation={showCitation} /> : page === 'overview' ? <Overview diagnostics={load.diagnostics} dataset={dataset} search={search} setSearch={setSearch} openCase={openCase} revealed={revealed} readingGuide={load.reading_guide} masked={masked} {...controls} /> : <div className={`qa-page ${page === 'compare' ? 'comparison-page' : ''}`}>
             <div className="page-heading compact"><div><h1>{page === 'compare' ? '答案比较' : '业务问答'}</h1><p>{page === 'compare' ? '模型与路线直接列出，可按需隐藏模型信息信息。' : '进展、待办与来源依据'}</p></div>
               <LabeledSelect aria-label="选择业务问题" className="case-select" value={selected.id} optionList={workStructure.orderedCases.map(item => ({ value: item.id, label: `${caseTitle(item)}${['background', 'archived', 'candidate'].includes(workStructure.metadataById.get(item.id)?.state) ? ` · ${workStateNames[workStructure.metadataById.get(item.id)?.state] || '状态待核对'}` : ''}` }))} onChange={id => openCase(dataset.cases.find(item => item.id === id), page)} />
             </div>
@@ -398,13 +398,7 @@ function WorklineTruthLink({ guides, caseId, masked, demo }) {
 
 function Overview({ diagnostics, dataset, search, setSearch, openCase, present, caseTitle, showCitation, demo, revealed, readingGuide, masked }) {
   const [historyScope, setHistoryScope] = useState({ status: 'loading' });
-  const [mode, setMode] = useState(() => overviewMode(location.search));
-  const tracking = mode === 'focus';
   const flagged = reviewCases(dataset.cases, diagnostics);
-  function chooseMode(next) {
-    history.replaceState(history.state, '', overviewLink(location.href, next));
-    setMode(next);
-  }
   const [expanded, setExpanded] = useState(false);
   const structure = buildWorkStructureView(dataset, { present, search, match: item => `${caseTitle(item)} ${item.title} ${item.question}` });
   const displayedCases = expanded ? structure.activeCases : structure.visibleCases;
@@ -423,7 +417,7 @@ function Overview({ diagnostics, dataset, search, setSearch, openCase, present, 
   const { records, conflictingIds } = datasetEvidence(dataset);
   const includedSources = new Set(records.map(({ evidence }) => evidence.source_type));
   const recent = [...records].sort((a, b) => compareEvidenceRecency(a.evidence, b.evidence)).slice(0, 5);
-  const renderWorkRow = (item, index) => {
+  const renderWorkRow = item => {
     const guide = guideFor(item);
     const run = primaryRun(item, demo, guide);
     const body = run?.answer;
@@ -435,53 +429,46 @@ function Overview({ diagnostics, dataset, search, setSearch, openCase, present, 
       <p className="work-excerpt">{body ? <RichText value={guide?.current.text || body.summary} present={present} item={item} showCitation={showCitation} limit={88} /> : '还没有可阅读的回答，等待问答资料更新。'}</p>{body && <button className="text-link read-full" onClick={() => openCase(item)}>查看完整回答 <IconArrowRight aria-hidden="true" size="small" /></button>}
       <div className="work-meta">{run && <span>{guide ? '进展摘要' : '回答摘要'}</span>}<span>{item.evidence.length} 条卡片附带原文</span><span>更新于 {dateLabel(latestEvidenceTime(item.evidence))}</span><WorklineTruthLink guides={readingGuide?.cases} caseId={item.id} masked={masked} demo={demo} /></div>
     </>;
-    if (tracking) {
-      const action = guide?.follow_up || body?.next_steps?.[0];
-      const question = !action && body?.open_questions?.[0];
-      const references = new Set([...(guide?.current?.evidence_ids || []),
-        ...(action?.evidence_ids || []), ...(question?.evidence_ids || [])]);
-      return <article key={item.id} className="tracking-grid">
-        <button className="work-title" onClick={() => openCase(item)}>{caseTitle(item)}</button>
-        <div className="tracking-action">
-          {question && <span className="guide-advice">待确认</span>}
-          {action || question ? <RichText value={(action || question).text} present={present} item={item} showCitation={showCitation} /> : '—'}
-        </div>
-        <div className="tracking-owner">{guide?.follow_up?.person ?
-          <><span className="guide-advice">建议</span><RichText value={guide.follow_up.person} person present={present} item={item} showCitation={showCitation} /></> : '—'}</div>
-        <span className="tracking-progress">{workProgress(structure.metadataById.get(item.id))}</span>
-        <button className="text-link" onClick={() => openCase(item)}>查看详情</button>
-        <details>
-          <summary>进展与原文</summary>
-          {context}
-          <span className="citations">{[...references].map(id => <Citation key={id} item={item} id={id} showCitation={showCitation} />)}</span>
-        </details>
-      </article>;
-    }
-    return <article className="work-row" key={item.id}>
-          <div className={`work-symbol symbol-${index % 3}`}><IconFile aria-hidden="true" /></div><div className="work-description"><button className="work-title" onClick={() => openCase(item)}>{caseTitle(item)}<IconChevronRight aria-hidden="true" size="small" /></button>{context}</div>
-          <div className="work-followup"><Tag color={body?.open_questions.length ? 'amber' : 'grey'} size="small">{body ? (body.open_questions.length ? '有未决事项' : '待核实') : unavailableLabel}</Tag><p>{guide ? <><span className="guide-advice">{modelGuide ? '模型建议' : '助理建议'}</span><RichText value={guide.follow_up.person} person present={present} item={item} showCitation={showCitation} /> · <RichText value={guide.follow_up.text} present={present} item={item} showCitation={showCitation} limit={46} /></> : body?.next_steps[0] ? <RichText value={body.next_steps[0].text} present={present} item={item} showCitation={showCitation} limit={46} /> : '等待问答资料更新'}</p><Button size="small" theme="borderless" onClick={() => openCase(item)}>查看进展 <IconArrowRight aria-hidden="true" size="small" /></Button></div>
-        </article>; };
-  const list = items => <div className={tracking ? 'tracking-list' : 'work-list'}>
-    {tracking && items.length > 0 && <div className="tracking-grid tracking-head">
+    const info = highlights(item, body, guide);
+    const preview = !masked && !flagged.has(item.id) && info.step;
+    const ids = new Set([info.summary, info.step, info.question].flatMap(row => row?.evidence_ids || []));
+    return <article key={item.id} className="tracking-grid">
+      <div><button className="work-title" onClick={() => openCase(item)}>{caseTitle(item)}</button>
+        <div>{info.summary ? <RichText value={info.summary.text} limit={65} {...{item,present,showCitation}}/> : '暂无可引用进展'}</div>
+        <small>依据截至 {dateLabel(item.as_of,true)}</small>
+      </div>
+      <div className="tracking-action">{info.suggested && <span className="guide-advice">建议</span>}
+        {info.step ? <RichText value={info.step.text} limit={75} {...{item,present,showCitation}}/> : '行动待确认'}
+      </div>
+      <div className="tracking-owner">{masked ? '已隐藏' : '未提供责任字段'}</div>
+      <span className="tracking-progress">{workProgress(structure.metadataById.get(item.id))}</span>
+      <button className="text-link" onClick={() => openCase(item)}>查看详情</button>
+      {preview ? <details><summary>拟草稿 · 仅本页预览</summary>
+        <p>请核对以下事项的进度和后续安排。{present(info.step.text)}</p>
+        <small>根据已有引用整理，本页不提供发送。</small>
+      </details> : <small className="preview-reason">无法拟稿 · {masked ? '匿名展示' : flagged.has(item.id) ? '资料待核实' : '缺少带引用的下一步'}</small>}
+      <details><summary>进展与原文</summary>{context}
+        <span className="citations">{[...ids].map(id => <Citation key={id} {...{id,item,showCitation}} />)}</span>
+      </details>
+    </article>;
+  };
+  const list = items => <div className="tracking-list">
+    {items.length > 0 && <div className="tracking-grid tracking-head">
       <span>工作主线</span><span>下一步行动</span><span>跟进人</span><span>状态</span><span>操作</span>
     </div>}
     {items.map(renderWorkRow)}
   </div>;
   return <div className="overview-page">
-    <div className="page-heading"><div><h1>工作概览</h1>{!tracking && <p>工作进展与待办</p>}</div>
-      <div className="overview-modes" role="group" aria-label="概览布局">
-        <button aria-pressed={!tracking} onClick={() => chooseMode('classic')}>原版概览</button>
-        <button aria-pressed={tracking} onClick={() => chooseMode('focus')}>跟进视图</button>
-      </div>
-      <div className="cutoff"><span className="clock-dot" />资料截至 {dateLabel(dataset.as_of, true)}</div></div>
+    <div className="page-heading"><div><h1>工作概览</h1></div>
+      <div className="cutoff">当前 {structure.activeCases.length} 条 · 后续与历史 {structure.deferredCases.length} 条</div>
+    </div>
     <div className="overview-columns"><div className="overview-primary">
       <section className="work-section"><div className="section-toolbar"><h2>{structure.enabled ? '当前工作' : '工作主线'} <span>{displayedCases.length}</span></h2><Input prefix={<IconSearch aria-hidden="true" />} aria-label="筛选工作主线" placeholder="查找工作" value={present(search)} onChange={setSearch} showClear className="work-search" /></div>
-        {!tracking && <div className="work-table-head"><span>当前变化</span><span>待跟进</span></div>}
         {!structure.activeCases.length && !structure.deferredCases.length && <Empty className="filtered-empty" title="没有匹配的工作" description="换一个关键词试试。" />}
         {list(displayedCases)}
         {structure.enabled && structure.urgentOverflow > 0 && !expanded && <p className="scope-note" role="status">紧急事项已全部展示，本次显示 {displayedCases.length} 条。</p>}
-        {structure.enabled && structure.activeCases.length > structure.visibleCases.length && <Button theme="borderless" onClick={() => setExpanded(value => !value)} aria-expanded={expanded}>{expanded ? '收起主线' : `展开其余 ${structure.hiddenActiveCount} 条主线`}</Button>}
-        {structure.enabled && structure.deferredCases.length > 0 && <details className="work-structure-history"><summary>后续关注、待确认与历史 <span>{structure.deferredCases.length}</span></summary>{list(structure.deferredCases)}</details>}
+        {structure.activeCases.length > structure.visibleCases.length && <Button theme="borderless" onClick={() => setExpanded(value => !value)} aria-expanded={expanded}>{expanded ? '收起主线' : `展开其余 ${structure.hiddenActiveCount} 条主线`}</Button>}
+        {structure.enabled && structure.deferredCases.length > 0 && <details className="work-structure-history" key={search.trim()} open={Boolean(search.trim())}><summary>后续关注、待确认与历史 <span>{structure.deferredCases.length}</span></summary>{list(structure.deferredCases)}</details>}
         {structure.enabled && <WorkStructureChanges structure={structure} dataset={dataset} present={present} caseTitle={caseTitle} showCitation={showCitation} openCase={openCase} />}
 
       </section>
@@ -496,7 +483,7 @@ function CaseAnswers({ item, guide, guideKind, compare, demo, present, caseTitle
   const modelGuide = guideKind === 'model_generated_short_card';
   const [leftId, setLeftId] = useState(initial.leftId);
   const [rightId, setRightId] = useState(initial.rightId);
-  const [fullAnswerOpen, setFullAnswerOpen] = useState(!guide);
+  const [fullAnswerOpen, setFullAnswerOpen] = useState(false);
   const originalId = useId();
   const left = runs.find(run => run.id === leftId);
   const right = runs.find(run => run.id === rightId);
@@ -504,10 +491,11 @@ function CaseAnswers({ item, guide, guideKind, compare, demo, present, caseTitle
   const chooseLeft = id => { if (id === rightId) setRightId(leftId); setLeftId(id); };
   const chooseRight = id => { if (id === leftId) setLeftId(rightId); setRightId(id); };
   return <>
-    <section className="question-header"><div className="question-avatar"><IconComment aria-hidden="true" /></div><div><span className="question-work">{caseTitle(item)}</span><h2>{present(item.question)}</h2><div className="question-meta"><span>资料截至 {dateLabel(item.as_of, true)}</span><span>{present(scopeLabel(item.scope))}</span></div></div></section>
+    <section className="question-header"><div className="question-avatar"><IconComment aria-hidden="true" /></div><div><span className="question-work">{caseTitle(item)}</span><h2>{present(item.question)}</h2><div className="question-meta"><span>摘要依据截至 {dateLabel(item.as_of, true)}</span><span>{present(scopeLabel(item.scope))}</span></div></div></section>
+    {!compare && <SummaryRows answer={primaryRun(item,demo,guide)?.answer} {...{guide,item,present,showCitation}}/>}
     {!compare && guide && <ReadingGuide guide={guide} modelGuide={modelGuide} canCompare={initial.canCompare} run={runs.find(run => run.id === guide.run_id)} item={item} present={present} showCitation={showCitation} revealed={revealed} masked={masked} openCase={openCase} />}
-    {!compare && guide && <Button className="full-answer-toggle" theme="borderless" aria-expanded={fullAnswerOpen} aria-controls={originalId} onClick={() => setFullAnswerOpen(value => !value)}>{fullAnswerOpen ? '收起完整回答' : modelGuide ? '展开完整回答与模型信息' : '展开完整回答'}<IconChevronRight aria-hidden="true" size="small" /></Button>}
-    <div id={originalId} hidden={!compare && guide && !fullAnswerOpen}>
+    {!compare && <Button className="full-answer-toggle" theme="borderless" aria-expanded={fullAnswerOpen} aria-controls={originalId} onClick={() => setFullAnswerOpen(value => !value)}>{fullAnswerOpen ? '收起完整回答' : modelGuide ? '展开完整回答与模型信息' : '展开完整回答'}<IconChevronRight aria-hidden="true" size="small" /></Button>}
+    <div id={originalId} hidden={!compare && !fullAnswerOpen}>
     <div className="answer-toolbar"><div className="answer-toolbar-left"><span>{compare ? '双答案阅读' : '当前回答'}</span></div><div className="answer-toolbar-actions"><Button size="small" theme="borderless" type="tertiary" icon={revealed ? <IconEyeClosed aria-hidden="true" /> : <IconEyeOpened aria-hidden="true" />} onClick={() => setRevealed(value => !value)}>{revealed ? '隐藏模型信息' : '显示模型信息'}</Button></div></div>
     <p className="reading-policy">{guide ? (modelGuide ? '完整回答 · 结论待核实' : '完整回答 · 结论待核实') : '当前可用回答 · 结论待核实'}</p>
     {!runs.length ? <Empty className="question-empty" title="这个问题还没有回答" description="原始记录可阅读，回答等待下一次资料更新。" /> : compare && !initial.canCompare ? <Empty className="question-empty" title="还需要另一份回答" description="同一问题载入两份或更多可阅读的回答后，即可比较。" /> : <>
@@ -524,12 +512,37 @@ function CaseAnswers({ item, guide, guideKind, compare, demo, present, caseTitle
   </>;
 }
 
+function SummaryRows({answer,guide,item,present,showCitation}) {
+  const view = highlights(item,answer,guide);
+  const labels = new Map();
+  return <section className="answer-outline" aria-label="主线简报">
+    <small>按已收录的引用整理，近况待核实。最近原文 {dateLabel(latestEvidenceTime(item.evidence),true)}</small>
+    {[
+      ['摘要',view.summary], ['最近进展',view.event,view.at],
+      ['阻塞与待确认',view.question], [view.suggested ? '建议下一步' : '下一步',view.step],
+    ].map(([heading,claim,at])=>{
+      const key = claim?.text.trim();
+      const duplicate = labels.get(key);
+      if (key && !duplicate) labels.set(key,heading);
+      return <div key={heading}><strong>{heading}</strong><span>
+        {at && <time>{dateLabel(at,true)} · </time>}
+        {duplicate ? '同「'+duplicate+'」' : !claim ? '无可核验记录' : <>
+          <RichText value={claim.text} limit={80} {...{item,present,showCitation}}/>
+          {claim.evidence_ids.slice(0,2).map(id=><Citation key={id} {...{item,id,showCitation}}/>)}
+        </>}
+      </span></div>;
+    })}
+  </section>;
+}
+
 function ReadingGuide({ guide, modelGuide, canCompare, run, item, present, showCitation, revealed, masked, openCase }) {
   return <section className="reading-guide" aria-label={modelGuide ? '进展摘要' : '进展摘要'}>
     <header><span className="guide-caption">{modelGuide ? '进展摘要 · 待核实' : '进展摘要 · 待核实'}</span><details className="guide-model"><summary>回答信息</summary>{runLabel(run, revealed)}</details></header>
     <h3>{present(guide.title)}</h3>
+    <details><summary>展开完整摘要与依据</summary>
     <dl>{[['current', '当前进展'], ['follow_up', '跟进对象'], ['confirm', '待确认事项']].map(([key, label]) => <div className="guide-row" key={key}><dt>{label}</dt><dd>{key === 'follow_up' && <span className="guide-advice">{modelGuide ? '模型建议' : '助理建议'}</span>}{key === 'follow_up' && !present.hasPerson(guide[key].text, guide[key].person) && <><RichText value={guide[key].person} person present={present} item={item} showCitation={showCitation} /> · </>}<Sentence line={guide[key]} item={item} present={present} showCitation={showCitation} /></dd></div>)}</dl>
     <div className="guide-boundary"><span>尚待核实：</span><Sentence line={guide.boundary} item={item} present={present} showCitation={showCitation} /></div>
+    </details>
   </section>;
 }
 

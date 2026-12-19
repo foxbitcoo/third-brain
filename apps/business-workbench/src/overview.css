@@ -1,7 +1,4 @@
 .overview-page .page-heading { flex-wrap: wrap; gap: 12px; }
-.overview-modes { display: flex; padding: 3px; background: #edf1f8; border-radius: 8px; }
-.overview-modes button { padding: 6px 10px; border-radius: 6px; font-size: 13px; color: #47546d; }
-.overview-modes button[aria-pressed=true] { color: #2354bf; background: white; box-shadow: 0 1px 3px #25334b24; }
 .tracking-list { container-type: inline-size; }
 .tracking-grid {
   display: grid;
@@ -29,3 +26,10 @@
   .tracking-action { grid-column: 1 / -1; }
   .tracking-owner::before { content: '跟进人 '; color: var(--muted); }
 }
+
+.tracking-grid small,.answer-outline small,.answer-outline time { color:var(--muted); }
+.preview-reason { grid-column:1/-1; }
+.answer-outline { padding:16px; border:1px solid var(--line); border-radius:10px; line-height:1.65; overflow-wrap:anywhere; }
+.answer-outline>div { display:grid; grid-template-columns:7em minmax(0,1fr); padding:8px 0; }
+.answer-outline strong { color:#355583; }
+@media(max-width:620px){ .answer-outline>div { display:flex; flex-direction:column; } }

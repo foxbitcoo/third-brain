@@ -195,7 +195,8 @@ export default function ProactiveDiscovery({ masked }) {
         setBoardData(null);setBoardError('看板原图暂时无法读取，请重新刷新。');
       }
       setRun(null);
-      const target = id || next.runs?.[0]?.id;
+      // A list visit should not open a report or start its status updates.
+      const target = id;
       if (target) {
         const detail = await request(`/api/discovery?id=${encodeURIComponent(target)}`);
         if (version !== generation.current || maskedRef.current || detailVersion !== detailRequest.current) return;
