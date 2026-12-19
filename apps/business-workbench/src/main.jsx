@@ -28,6 +28,8 @@ import { evidenceDisplayText } from './attachment-presentation.mjs';
 import { buildWorkStructureView, priorityNames, workStateNames } from './work-structure-presentation.mjs';
 import { worklineTruthUrl } from './workline-truth.mjs';
 import './styles.css';
+import './overview.css';
+import { overviewMode, overviewLink, reviewCases, workProgress } from './overview.mjs';
 
 const sectionNames = { overview: '工作概览', qa: '业务问答', sources: '信息源管理', discovery: '主动发现', memory: '项目记忆' };
 const sourceNames = { im: 'IM 消息', document: '文档', transcript: '会议记录', calendar: '会邀', user_fact: '用户补充事实' };
@@ -93,7 +95,7 @@ function RichText({ value, present, item, showCitation, limit, person = false, i
 function App() {
   const [load, setLoad] = useState({ state: 'loading' });
   const [retry, setRetry] = useState(0);
-  const [page, setPage] = useState(() => ['discovery', 'memory', 'sources'].includes(new URLSearchParams(window.location.search).get('view')) ? new URLSearchParams(window.location.search).get('view') : 'overview');
+  const [page, setPage] = useState(() => ['qa', 'discovery', 'memory', 'sources'].includes(new URLSearchParams(window.location.search).get('view')) ? new URLSearchParams(window.location.search).get('view') : 'overview');
   const [caseId, setCaseId] = useState(null);
   const [masked, setMasked] = useState(() => { try { return readIdentityMode(localStorage) === 'anonymous'; } catch { return false; } });
   const [revealed, setRevealed] = useState(true);
@@ -121,7 +123,6 @@ function App() {
       if (controller.signal.aborted) return;
       setLoad({ state: 'ready', ...result });
       setCaseId(result.reading_guide?.cases[0]?.case_id || result.dataset.cases[0]?.id || null);
-      if (result.reading_guide && !['discovery', 'memory', 'sources'].includes(new URLSearchParams(window.location.search).get('view'))) setPage('qa');
       const digest = await datasetFingerprint(result.dataset);
       if (!controller.signal.aborted) {
         setFingerprint(digest);
@@ -201,7 +202,7 @@ function App() {
         {load.state === 'loading' ? <LoadingState /> : load.state === 'error' ? <div className="center-state" role="alert"><IconAlertCircle aria-hidden="true" size="extra-large" /><h1>暂时无法读取资料</h1><p>{load.guideError ? '进展摘要与当前资料不匹配，暂时无法展示。请更新资料后重试。' : '本地资料暂时不可用，请更新资料后重试。'}</p><Button icon={<IconRefresh aria-hidden="true" />} onClick={() => setRetry(value => value + 1)}>重新读取</Button></div> : !dataset.cases.length && !['sources','discovery','memory'].includes(page) ? <div className="center-state"><Empty title="还没有可展示的工作" description="请先在信息源管理中完成自己的授权、导入消息并生成工作候选。" /><Button theme="light" icon={<IconRefresh aria-hidden="true" />} onClick={() => setRetry(value => value + 1)}>重新读取</Button><Button onClick={() => navigate('sources')}>配置并导入信息源</Button></div> : <>
           <div className="dataset-note"><span className="note-dot" />{load.mode === 'demo' ? '演示资料 · 非真实业务记录' : '本地私有资料 · 回答待人工核实'}<span className="note-separator">/</span><span>{masked ? '匿名模式 · 姓名与链接已隐藏' : '姓名模式'}</span></div>
           {load.diagnostics?.length > 0 && <Banner className="data-warning" type="warning" closeIcon={null} description="部分资料的引用或时间范围有误，相关结论待核实。" />}
-          {page === 'memory' ? <DiagnosticMemory masked={masked} fullPage /> : page === 'discovery' ? <ProactiveDiscovery masked={masked} /> : page === 'sources' ? <SourceAttention masked={masked} /> : page === 'overview' ? <Overview dataset={dataset} search={search} setSearch={setSearch} openCase={openCase} revealed={revealed} readingGuide={load.reading_guide} masked={masked} {...controls} /> : <div className={`qa-page ${page === 'compare' ? 'comparison-page' : ''}`}>
+          {page === 'memory' ? <DiagnosticMemory masked={masked} fullPage /> : page === 'discovery' ? <ProactiveDiscovery masked={masked} /> : page === 'sources' ? <SourceAttention masked={masked} /> : page === 'overview' ? <Overview diagnostics={load.diagnostics} dataset={dataset} search={search} setSearch={setSearch} openCase={openCase} revealed={revealed} readingGuide={load.reading_guide} masked={masked} {...controls} /> : <div className={`qa-page ${page === 'compare' ? 'comparison-page' : ''}`}>
             <div className="page-heading compact"><div><h1>{page === 'compare' ? '答案比较' : '业务问答'}</h1><p>{page === 'compare' ? '模型与路线直接列出，可按需隐藏模型信息信息。' : '进展、待办与来源依据'}</p></div>
               <LabeledSelect aria-label="选择业务问题" className="case-select" value={selected.id} optionList={workStructure.orderedCases.map(item => ({ value: item.id, label: `${caseTitle(item)}${['background', 'archived', 'candidate'].includes(workStructure.metadataById.get(item.id)?.state) ? ` · ${workStateNames[workStructure.metadataById.get(item.id)?.state] || '状态待核对'}` : ''}` }))} onChange={id => openCase(dataset.cases.find(item => item.id === id), page)} />
             </div>
@@ -395,8 +396,15 @@ function WorklineTruthLink({ guides, caseId, masked, demo }) {
   return url ? <a className="workline-truth-link" href={url} target="_blank" rel="noopener noreferrer" title="查看该主线的飞书存档及原文证据；资料时间以文档内标注为准。">飞书主线与证据（存档）<IconArrowRight aria-hidden="true" size="small" /></a> : <span className="workline-truth-pending">飞书入口待补充</span>;
 }
 
-function Overview({ dataset, search, setSearch, openCase, present, caseTitle, showCitation, demo, revealed, readingGuide, masked }) {
+function Overview({ diagnostics, dataset, search, setSearch, openCase, present, caseTitle, showCitation, demo, revealed, readingGuide, masked }) {
   const [historyScope, setHistoryScope] = useState({ status: 'loading' });
+  const [mode, setMode] = useState(() => overviewMode(location.search));
+  const tracking = mode === 'focus';
+  const flagged = reviewCases(dataset.cases, diagnostics);
+  function chooseMode(next) {
+    history.replaceState(history.state, '', overviewLink(location.href, next));
+    setMode(next);
+  }
   const [expanded, setExpanded] = useState(false);
   const structure = buildWorkStructureView(dataset, { present, search, match: item => `${caseTitle(item)} ${item.title} ${item.question}` });
   const displayedCases = expanded ? structure.activeCases : structure.visibleCases;
@@ -415,20 +423,65 @@ function Overview({ dataset, search, setSearch, openCase, present, caseTitle, sh
   const { records, conflictingIds } = datasetEvidence(dataset);
   const includedSources = new Set(records.map(({ evidence }) => evidence.source_type));
   const recent = [...records].sort((a, b) => compareEvidenceRecency(a.evidence, b.evidence)).slice(0, 5);
-  const renderWorkRow = (item, index) => { const guide = guideFor(item); const run = primaryRun(item, demo, guide); const body = run?.answer; const unavailable = [...new Set(item.runs.map(entry => statusNames[entry.status]).filter(Boolean))]; const unavailableLabel = unavailable.length === 1 ? unavailable[0] : '暂无可阅读回答'; return <article className="work-row" key={item.id}>
-          <div className={`work-symbol symbol-${index % 3}`}><IconFile aria-hidden="true" /></div><div className="work-description"><button className="work-title" onClick={() => openCase(item)}>{caseTitle(item)}<IconChevronRight aria-hidden="true" size="small" /></button><WorkPriority metadata={structure.metadataById.get(item.id)} item={item} present={present} showCitation={showCitation} /><p className="work-excerpt">{body ? <RichText value={guide?.current.text || body.summary} present={present} item={item} showCitation={showCitation} limit={88} /> : '还没有可阅读的回答，等待问答资料更新。'}</p>{body && <button className="text-link read-full" onClick={() => openCase(item)}>查看完整回答 <IconArrowRight aria-hidden="true" size="small" /></button>}<div className="work-meta">{run && <span>{guide ? '进展摘要' : '回答摘要'}</span>}<span>{item.evidence.length} 条卡片附带原文</span><span>更新于 {dateLabel(latestEvidenceTime(item.evidence))}</span><WorklineTruthLink guides={readingGuide?.cases} caseId={item.id} masked={masked} demo={demo} /></div></div>
+  const renderWorkRow = (item, index) => {
+    const guide = guideFor(item);
+    const run = primaryRun(item, demo, guide);
+    const body = run?.answer;
+    const unavailable = [...new Set(item.runs.map(entry => statusNames[entry.status]).filter(Boolean))];
+    const unavailableLabel = unavailable.length === 1 ? unavailable[0] : '暂无可阅读回答';
+    const context = <>
+      {flagged.has(item.id) && <p className="tracking-warning">此主线的资料或引用待核实，请对照原文。</p>}
+      <WorkPriority metadata={structure.metadataById.get(item.id)} item={item} present={present} showCitation={showCitation} />
+      <p className="work-excerpt">{body ? <RichText value={guide?.current.text || body.summary} present={present} item={item} showCitation={showCitation} limit={88} /> : '还没有可阅读的回答，等待问答资料更新。'}</p>{body && <button className="text-link read-full" onClick={() => openCase(item)}>查看完整回答 <IconArrowRight aria-hidden="true" size="small" /></button>}
+      <div className="work-meta">{run && <span>{guide ? '进展摘要' : '回答摘要'}</span>}<span>{item.evidence.length} 条卡片附带原文</span><span>更新于 {dateLabel(latestEvidenceTime(item.evidence))}</span><WorklineTruthLink guides={readingGuide?.cases} caseId={item.id} masked={masked} demo={demo} /></div>
+    </>;
+    if (tracking) {
+      const action = guide?.follow_up || body?.next_steps?.[0];
+      const question = !action && body?.open_questions?.[0];
+      const references = new Set([...(guide?.current?.evidence_ids || []),
+        ...(action?.evidence_ids || []), ...(question?.evidence_ids || [])]);
+      return <article key={item.id} className="tracking-grid">
+        <button className="work-title" onClick={() => openCase(item)}>{caseTitle(item)}</button>
+        <div className="tracking-action">
+          {question && <span className="guide-advice">待确认</span>}
+          {action || question ? <RichText value={(action || question).text} present={present} item={item} showCitation={showCitation} /> : '—'}
+        </div>
+        <div className="tracking-owner">{guide?.follow_up?.person ?
+          <><span className="guide-advice">建议</span><RichText value={guide.follow_up.person} person present={present} item={item} showCitation={showCitation} /></> : '—'}</div>
+        <span className="tracking-progress">{workProgress(structure.metadataById.get(item.id))}</span>
+        <button className="text-link" onClick={() => openCase(item)}>查看详情</button>
+        <details>
+          <summary>进展与原文</summary>
+          {context}
+          <span className="citations">{[...references].map(id => <Citation key={id} item={item} id={id} showCitation={showCitation} />)}</span>
+        </details>
+      </article>;
+    }
+    return <article className="work-row" key={item.id}>
+          <div className={`work-symbol symbol-${index % 3}`}><IconFile aria-hidden="true" /></div><div className="work-description"><button className="work-title" onClick={() => openCase(item)}>{caseTitle(item)}<IconChevronRight aria-hidden="true" size="small" /></button>{context}</div>
           <div className="work-followup"><Tag color={body?.open_questions.length ? 'amber' : 'grey'} size="small">{body ? (body.open_questions.length ? '有未决事项' : '待核实') : unavailableLabel}</Tag><p>{guide ? <><span className="guide-advice">{modelGuide ? '模型建议' : '助理建议'}</span><RichText value={guide.follow_up.person} person present={present} item={item} showCitation={showCitation} /> · <RichText value={guide.follow_up.text} present={present} item={item} showCitation={showCitation} limit={46} /></> : body?.next_steps[0] ? <RichText value={body.next_steps[0].text} present={present} item={item} showCitation={showCitation} limit={46} /> : '等待问答资料更新'}</p><Button size="small" theme="borderless" onClick={() => openCase(item)}>查看进展 <IconArrowRight aria-hidden="true" size="small" /></Button></div>
         </article>; };
+  const list = items => <div className={tracking ? 'tracking-list' : 'work-list'}>
+    {tracking && items.length > 0 && <div className="tracking-grid tracking-head">
+      <span>工作主线</span><span>下一步行动</span><span>跟进人</span><span>状态</span><span>操作</span>
+    </div>}
+    {items.map(renderWorkRow)}
+  </div>;
   return <div className="overview-page">
-    <div className="page-heading"><div><h1>工作概览</h1><p>工作进展与待办</p></div><div className="cutoff"><span className="clock-dot" />资料截至 {dateLabel(dataset.as_of, true)}</div></div>
+    <div className="page-heading"><div><h1>工作概览</h1>{!tracking && <p>工作进展与待办</p>}</div>
+      <div className="overview-modes" role="group" aria-label="概览布局">
+        <button aria-pressed={!tracking} onClick={() => chooseMode('classic')}>原版概览</button>
+        <button aria-pressed={tracking} onClick={() => chooseMode('focus')}>跟进视图</button>
+      </div>
+      <div className="cutoff"><span className="clock-dot" />资料截至 {dateLabel(dataset.as_of, true)}</div></div>
     <div className="overview-columns"><div className="overview-primary">
       <section className="work-section"><div className="section-toolbar"><h2>{structure.enabled ? '当前工作' : '工作主线'} <span>{displayedCases.length}</span></h2><Input prefix={<IconSearch aria-hidden="true" />} aria-label="筛选工作主线" placeholder="查找工作" value={present(search)} onChange={setSearch} showClear className="work-search" /></div>
-        <div className="work-table-head"><span>当前变化</span><span>待跟进</span></div>
+        {!tracking && <div className="work-table-head"><span>当前变化</span><span>待跟进</span></div>}
         {!structure.activeCases.length && !structure.deferredCases.length && <Empty className="filtered-empty" title="没有匹配的工作" description="换一个关键词试试。" />}
-        <div className="work-list">{displayedCases.map(renderWorkRow)}</div>
+        {list(displayedCases)}
         {structure.enabled && structure.urgentOverflow > 0 && !expanded && <p className="scope-note" role="status">紧急事项已全部展示，本次显示 {displayedCases.length} 条。</p>}
         {structure.enabled && structure.activeCases.length > structure.visibleCases.length && <Button theme="borderless" onClick={() => setExpanded(value => !value)} aria-expanded={expanded}>{expanded ? '收起主线' : `展开其余 ${structure.hiddenActiveCount} 条主线`}</Button>}
-        {structure.enabled && structure.deferredCases.length > 0 && <details className="work-structure-history"><summary>后续关注、待确认与历史 <span>{structure.deferredCases.length}</span></summary><div className="work-list">{structure.deferredCases.map(renderWorkRow)}</div></details>}
+        {structure.enabled && structure.deferredCases.length > 0 && <details className="work-structure-history"><summary>后续关注、待确认与历史 <span>{structure.deferredCases.length}</span></summary>{list(structure.deferredCases)}</details>}
         {structure.enabled && <WorkStructureChanges structure={structure} dataset={dataset} present={present} caseTitle={caseTitle} showCitation={showCitation} openCase={openCase} />}
 
       </section>
